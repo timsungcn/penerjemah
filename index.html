@@ -22,16 +22,16 @@ button{cursor:pointer;min-height:44px;border:0;background:none;border-radius:8px
 #id{--bg:var(--red);--fg:#fff;--mic:#fff;--micfg:#a81522}
 #zh{--bg:var(--paper);--fg:var(--ink);--mic:var(--red);--micfg:#fff}
 .flip #id{transform:rotate(180deg)}
-.log{flex:1;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding-bottom:10px}
+.log{flex:1;overflow:hidden auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding-bottom:10px}
 .log>:first-child{margin-top:auto}
 .log p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .theirs p{font-size:calc(clamp(32px,8.6vw,46px)*var(--z));line-height:1.25;font-weight:700}
 .theirs small{display:block;font-size:calc(20px*var(--z));margin-top:2px}
 .mine{align-self:flex-end;text-align:right;max-width:85%}
 .mine p{font-size:calc(25px*var(--z));line-height:1.35}
-.act{display:flex;gap:4px;margin-inline:-12px}
+.act{display:flex;gap:20px}
 .mine .act{justify-content:flex-end}
-.act button{font-size:calc(19px*var(--z));text-decoration:underline;text-underline-offset:4px}
+.act button{padding:0;font-size:calc(19px*var(--z));text-decoration:underline;text-underline-offset:4px}
 .empty h2{font-size:calc(clamp(30px,8vw,44px)*var(--z));line-height:1.15;margin:0 0 10px;font-weight:700}
 .empty div{display:flex;flex-wrap:wrap;gap:8px}
 .empty button{font-size:calc(21px*var(--z));border:1.5px solid currentColor;text-align:start;padding:6px 12px}
@@ -102,7 +102,7 @@ const T = {
     fail: '翻譯沒有成功，請檢查網路後再試一次。',
     limit: '使用次數暫時到上限，請稍等再試。',
     login: '翻譯功能未開啟，請登入 Claude 並允許此頁使用 Claude。',
-    novoice: '這台裝置沒有中文語音，請看文字。',
+    novoice: '這台裝置唸不出中文，請先調大媒體音量，或看文字。',
   },
   id: {
     hello: 'Tekan mikrofon, lalu bicara', mic: 'Bicara', stop: 'Selesai', type: 'Ketik di sini', send: 'Kirim',
@@ -116,7 +116,7 @@ const T = {
     fail: 'Terjemahan gagal. Periksa internet lalu coba lagi.',
     limit: 'Batas pemakaian tercapai. Tunggu sebentar lalu coba lagi.',
     login: 'Penerjemah belum aktif. Masuk ke Claude dan izinkan halaman ini memakai Claude.',
-    novoice: 'Perangkat ini tidak punya suara bahasa Indonesia. Silakan baca teksnya.',
+    novoice: 'Perangkat ini tidak bisa membacakan bahasa Indonesia. Besarkan volume media, atau baca teksnya.',
   },
 };
 
@@ -256,7 +256,11 @@ Message: ${JSON.stringify(x.src)}`,
   const to = x.from === 'zh' ? 'id' : set.script, from = x.from === 'zh' ? set.script : 'id';
   let error;
   for (const go of [google, google, myMemory]) {
-    try { const out = await go(x.src, from, to); if (out.trim()) return out; } catch (e) { error = e; }
+    try {
+      const out = await go(x.src, from, to);
+      // The backup service sometimes hands the Indonesian back untranslated.
+      if (out.trim() && (to === 'id' || /\p{Script=Han}/u.test(out) || !/\p{L}/u.test(x.src))) return out;
+    } catch (e) { error = e; }
     if (go === google) await new Promise(r => setTimeout(r, 400));
   }
   throw error || {};
@@ -289,28 +293,43 @@ function micState(s, on) {
 function listen(s) {
   if (!SR) return note(s, T[s].nomic);
   if (rec) {
-    const same = rec.side === s;
-    if (same) return rec.stop();
-    const old = rec; rec = null; old.dropped = true; micState(old.side, false); note(old.side); old.abort();
+    const old = rec;
+    if (old.side === s) return old.finish();
+    // The phone allows one listener at a time: let the first one close.
+    old.drop();
+    note(s, T[s].listen); micState(s, true);
+    return setTimeout(() => { if (!rec) start(s); }, 350);
   }
   prime(); hush();
+  start(s);
+}
+function start(s) {
   const r = rec = new SR();
-  let heard = '', error = '';
+  let heard = '', error = '', done = false, timer;
+  // Some phones never report the end, which would leave the button stuck.
+  const wait = ms => { clearTimeout(timer); timer = setTimeout(() => { try { r.abort(); } catch {} end(); }, ms); };
+  const close = () => { done = true; clearTimeout(timer); if (rec === r) rec = null; micState(s, false); };
+  const end = () => {
+    if (done) return;
+    close();
+    if (heard.trim()) return submit(s, heard.trim());
+    const t = T[s], known = { 'not-allowed': t.denied, 'service-not-allowed': t.denied, 'audio-capture': t.nohw, network: t.net, 'no-speech': t.none };
+    note(s, known[error] || t.none + (error ? ' (' + error + ')' : ''));
+  };
   r.side = s; r.lang = code(s); r.interimResults = true; r.continuous = false;
+  r.finish = () => { try { r.stop(); } catch {} wait(1500); };
+  r.drop = () => { close(); note(s); try { r.abort(); } catch {} };
   r.onresult = e => {
-    if (r.dropped) return;
+    if (done) return;
     heard = [...e.results].map(x => x[0].transcript).join('');
     note(s, heard);
+    wait(e.results[e.results.length - 1].isFinal ? 1500 : 5000);
   };
-  r.onerror = e => { error = e.error; };
-  r.onend = () => {
-    if (r.dropped) return;
-    rec = null; micState(s, false);
-    if (heard.trim()) return submit(s, heard.trim());
-    note(s, { 'not-allowed': T[s].denied, 'service-not-allowed': T[s].denied, 'audio-capture': T[s].nohw, network: T[s].net }[error] || T[s].none);
-  };
+  r.onerror = e => { error = e.error; if (!done) wait(800); };
+  r.onend = end;
   micState(s, true); note(other(s)); note(s, T[s].listen);
-  try { r.start(); } catch { rec = null; micState(s, false); note(s, T[s].denied); }
+  wait(15000);
+  try { r.start(); } catch { error = 'start'; end(); }
 }
 
 /* ---------- speaking ---------- */
@@ -320,11 +339,11 @@ window.claude?.use?.('tts').then(t => { claudeVoice = t; }).catch(() => {});
 synth?.getVoices(); // starts loading the list
 // iPhones only speak later if speech was first used inside a tap.
 function prime() {
-  if (primed || !synth) return;
+  if (primed || !synth || !/iPhone|iPad|Macintosh/.test(navigator.userAgent)) return;
   primed = true;
   const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u);
 }
-function hush() { turnNo++; synth?.cancel(); try { claudeVoice?.stop(); } catch {} }
+function hush() { turnNo++; if (synth?.speaking || synth?.pending) synth.cancel(); try { claudeVoice?.stop(); } catch {} }
 function voiceFor(s) {
   const list = synth?.getVoices() || [], want = code(s).toLowerCase();
   const l = v => v.lang.toLowerCase().replace('_', '-');
@@ -332,8 +351,12 @@ function voiceFor(s) {
       || list.find(v => s === 'zh' ? /^(zh|cmn)/.test(l(v)) && !/hk|yue/.test(l(v)) : /^(id|in)\b/.test(l(v)));
 }
 async function speak(s, text) {
+  const busy = synth?.speaking || synth?.pending;
   hush();
-  const mine = turnNo, voice = voiceFor(s);
+  const mine = turnNo;
+  // Android drops speech that starts right after a cancel.
+  if (busy) { await new Promise(r => setTimeout(r, 120)); if (mine !== turnNo) return; }
+  const voice = voiceFor(s);
   const failed = () => { if (mine === turnNo) note(s, T[s].novoice); };
   const listed = synth?.getVoices().length;
   if (synth && (voice || (!listed && !claudeVoice))) {
@@ -344,6 +367,8 @@ async function speak(s, text) {
       u.onerror = e => { if (!/interrupted|canceled/.test(e.error)) failed(); };
       return u;
     });
+    const quiet = setTimeout(failed, 5000);
+    keep[0].onstart = () => clearTimeout(quiet);
     keep.forEach(u => synth.speak(u));
   } else if (claudeVoice) {
     try { await claudeVoice.speak(text.slice(0, 2000), { rate: +set.rate }); } catch { failed(); }
