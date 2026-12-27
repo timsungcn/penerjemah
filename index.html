@@ -26,7 +26,6 @@ button{cursor:pointer;min-height:44px;border:0;background:none;border-radius:8px
 .log>:first-child{margin-top:auto}
 .log p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .theirs p{font-size:calc(clamp(32px,8.6vw,46px)*var(--z));line-height:1.25;font-weight:700}
-.theirs small{display:block;font-size:calc(20px*var(--z));margin-top:2px}
 .mine{align-self:flex-end;text-align:right;max-width:85%}
 .mine p{font-size:calc(25px*var(--z));line-height:1.35}
 .act{display:flex;gap:20px}
@@ -171,7 +170,12 @@ for (const s of ['id', 'zh']) {
   u.mic.addEventListener('click', () => listen(s));
 }
 
-const note = (s, text = '') => { ui[s].note.textContent = text; ui[s].log.scrollTop = ui[s].log.scrollHeight; };
+const note = (s, text = '') => { ui[s].note.textContent = text; latest(s); };
+// Show the newest message; if it is taller than the space, start at its first line.
+const latest = s => {
+  const log = ui[s].log, last = log.lastElementChild;
+  if (last) log.scrollTop += Math.min(last.getBoundingClientRect().height > log.clientHeight ? last.offsetTop - log.offsetTop - log.scrollTop : Infinity, log.scrollHeight);
+};
 
 function draw() {
   for (const s of ['id', 'zh']) {
@@ -190,14 +194,13 @@ function draw() {
       if (x.err) return null;
       const row = el('div', { className: 'theirs' }, el('p', { textContent: x.out || t.wait }));
       if (x.out) row.append(
-        el('small', { textContent: x.src, lang: x.from }),
         el('div', { className: 'act' }, btn(t.play, () => { prime(); speak(s, x.out); })));
       return row;
     }).filter(Boolean);
     if (!rows.length) rows.push(el('div', { className: 'empty' }, el('h2', { textContent: t.hello }),
       el('div', {}, ...t.tries.map(p => btn(p, () => { prime(); submit(s, p); })))));
     u.log.replaceChildren(...rows);
-    u.log.scrollTop = u.log.scrollHeight;
+    latest(s);
   }
 }
 
@@ -385,7 +388,7 @@ $('settings').addEventListener('close', () => { $('clear').textContent = '清除
 $('auto').checked = set.auto; $('rate').value = set.rate; $('script').value = set.script;
 $('auto').onchange = e => { set.auto = e.target.checked; if (!set.auto) hush(); keepSet(); };
 $('rate').onchange = e => { set.rate = e.target.value; keepSet(); };
-const size = () => { document.body.classList.toggle('big', set.size === '1.25'); for (const s of ['id', 'zh']) ui[s].log.scrollTop = ui[s].log.scrollHeight; };
+const size = () => { document.body.classList.toggle('big', set.size === '1.25'); for (const s of ['id', 'zh']) latest(s); };
 $('size').value = set.size; size();
 $('size').onchange = e => { set.size = e.target.value; size(); keepSet(); };
 $('script').onchange = e => { set.script = e.target.value; keepSet(); };
