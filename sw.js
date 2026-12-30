@@ -1,6 +1,10 @@
 // Always fetch the newest page; use the saved copy only when offline.
 const CACHE = 'penerjemah-1';
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', e => {
+  self.skipWaiting();
+  // Saved on the first visit, so the phrases work offline from then on.
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'manifest.webmanifest', 'icon-192.png'])));
+});
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
   const r = e.request;

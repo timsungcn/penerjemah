@@ -48,6 +48,7 @@ form input::placeholder{color:inherit;opacity:.75}
 
 nav{display:flex;align-items:center;justify-content:space-between;gap:4px;background:var(--deep);color:#fff;padding:0 max(4px,calc(50vw - 392px))}
 nav h1{font-size:18px;margin:0 auto 0 12px;font-weight:700;white-space:nowrap}
+@media(max-width:520px){nav h1{position:absolute;opacity:0;pointer-events:none}nav{justify-content:space-evenly}}
 nav button{font-size:18px;padding:0 10px}
 nav [aria-pressed=true]{background:#fff;color:#8f1220;min-height:36px}
 nav claude-share{--claude-color:#fff;--claude-background:transparent}
@@ -60,6 +61,18 @@ dialog input{width:24px;height:24px;accent-color:var(--red)}
 select{height:44px;border:1.5px solid currentColor;border-radius:8px;background:var(--paper);padding:0 8px;font-size:19px}
 dialog footer{display:flex;justify-content:space-between;margin-top:12px}
 dialog footer button{border:1.5px solid currentColor}
+#phrases{width:min(620px,calc(100vw - 16px));height:min(860px,calc(100dvh - 16px));max-height:none;padding:12px;font-size:20px}
+#phrases[open]{display:flex;flex-direction:column;gap:10px}
+.who{display:grid;grid-template-columns:2fr 3fr;gap:8px}
+.who button,#groups button{border:1.5px solid currentColor;line-height:1.2;padding:6px 10px}
+#phrases [aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+#groups{display:flex;flex-wrap:wrap;gap:6px}
+#list{flex:1;overflow:hidden auto;overscroll-behavior:contain;border-block:1.5px solid currentColor}
+#list button{display:block;width:100%;text-align:start;padding:12px 4px;border-radius:0;border-bottom:1px solid color-mix(in srgb,currentColor 30%,transparent);line-height:1.3}
+#list button:active{background:color-mix(in srgb,var(--red) 25%,transparent)}
+#list b{display:block;font-size:calc(24px*var(--z))}
+#list span{font-size:calc(19px*var(--z))}
+#shut{border:1.5px solid currentColor;font-weight:700}
 #install{text-align:center}
 #it{white-space:pre-line;line-height:1.25}
 #install p{margin:0 0 4px;text-align:start}
@@ -75,6 +88,7 @@ dialog footer button{border:1.5px solid currentColor}
 <nav>
   <h1>中印尼翻譯</h1>
   <button id="get" hidden>安裝</button>
+  <button id="common">常用句</button>
   <button id="flip" aria-pressed="false">面對面</button>
   <button id="gear">設定</button>
   <claude-share></claude-share>
@@ -89,6 +103,13 @@ dialog footer button{border:1.5px solid currentColor}
   <label>中文字體 <select id="script"><option value="zh-TW">繁體（台灣）</option><option value="zh-CN">簡體</option></select></label>
   <p id="privacy" hidden>翻譯的文字會傳給 Google 或 MyMemory，語音由瀏覽器廠商辨識。請不要輸入密碼或證件號碼。對話紀錄只存在這台裝置。</p>
   <footer><button id="clear">清除對話</button><button id="close">完成</button></footer>
+</dialog>
+
+<dialog id="phrases" aria-label="常用句 Kalimat umum">
+  <div class="who"><button id="say-zh">我說中文</button><button id="say-id">Saya bicara Indonesia</button></div>
+  <div id="groups"></div>
+  <div id="list"></div>
+  <button id="shut">關閉 Tutup</button>
 </dialog>
 
 <dialog id="install" aria-labelledby="it">
@@ -116,6 +137,7 @@ const T = {
     net: '語音辨識連線中斷，請檢查網路後再試。',
     fail: '翻譯沒有成功，請檢查網路後再試一次。',
     limit: '使用次數暫時到上限，請稍等再試。',
+    off: '現在沒有網路，不能翻譯。請按「常用句」，沒有網路也能用。',
     login: '翻譯功能未開啟，請登入 Claude 並允許此頁使用 Claude。',
     novoice: '這台裝置唸不出中文，請先調大媒體音量，或看文字。',
   },
@@ -130,6 +152,7 @@ const T = {
     net: 'Koneksi pengenalan suara terputus. Periksa internet lalu coba lagi.',
     fail: 'Terjemahan gagal. Periksa internet lalu coba lagi.',
     limit: 'Batas pemakaian tercapai. Tunggu sebentar lalu coba lagi.',
+    off: 'Tidak ada internet, belum bisa menerjemahkan. Tekan 「常用句」 untuk kalimat umum tanpa internet.',
     login: 'Penerjemah belum aktif. Masuk ke Claude dan izinkan halaman ini memakai Claude.',
     novoice: 'Perangkat ini tidak bisa membacakan bahasa Indonesia. Besarkan volume media, atau baca teksnya.',
   },
@@ -243,7 +266,7 @@ async function run(x) {
   } catch (e) {
     if (x.job !== job) return;
     x.out = '';
-    x.err = e?.code === 'rate_limited' ? 'limit' : e?.code === 'not_granted' ? 'login' : 'fail';
+    x.err = !navigator.onLine ? 'off' : e?.code === 'rate_limited' ? 'limit' : e?.code === 'not_granted' ? 'login' : 'fail';
   }
   draw(); saveTurns();
   if (x.out && set.auto && !rec) speak(other(x.from), x.out);
@@ -364,7 +387,9 @@ function prime() {
 }
 function hush() { turnNo++; if (synth?.speaking || synth?.pending) synth.cancel(); try { claudeVoice?.stop(); } catch {} }
 function voiceFor(s) {
-  const list = synth?.getVoices() || [], want = code(s).toLowerCase();
+  let list = synth?.getVoices() || [];
+  if (!navigator.onLine) list = [...list].sort((a, b) => (b.localService !== false) - (a.localService !== false));
+  const want = code(s).toLowerCase();
   const l = v => v.lang.toLowerCase().replace('_', '-');
   return list.find(v => l(v).startsWith(want))
       || list.find(v => s === 'zh' ? /^(zh|cmn)/.test(l(v)) && !/hk|yue/.test(l(v)) : /^(id|in)\b/.test(l(v)));
@@ -393,6 +418,146 @@ async function speak(s, text) {
     try { await claudeVoice.speak(text.slice(0, 2000), { rate: +set.rate }); } catch { failed(); }
   } else failed();
 }
+
+/* ---------- offline phrases: [traditional, simplified, Indonesian] ---------- */
+const PHRASES = {
+  zh: [
+    [["緊急", "紧急", "Darurat"], [
+      ["請馬上打 119 叫救護車。", "请马上打 119 叫救护车。", "Tolong segera telepon 119 untuk memanggil ambulans."],
+      ["請馬上打電話給我。", "请马上打电话给我。", "Tolong segera telepon saya."],
+      ["他跌倒了嗎？有沒有撞到頭？", "他跌倒了吗？有没有撞到头？", "Apakah dia jatuh? Apakah kepalanya terbentur?"],
+      ["先不要移動他。", "先不要移动他。", "Jangan pindahkan dia dulu."],
+      ["他還有呼吸嗎？", "他还有呼吸吗？", "Apakah dia masih bernapas?"],
+      ["他叫得醒嗎？", "他叫得醒吗？", "Apakah dia bisa dibangunkan?"],
+      ["我馬上回來。", "我马上回来。", "Saya segera pulang."],
+      ["請待在他身邊，不要離開。", "请待在他身边，不要离开。", "Tolong tetap di sampingnya, jangan ditinggal."],
+    ]],
+    [["吃藥", "吃药", "Obat"], [
+      ["阿公吃藥了沒有？", "阿公吃药了没有？", "Kakek sudah minum obat belum?"],
+      ["阿嬤吃藥了沒有？", "阿嬷吃药了没有？", "Nenek sudah minum obat belum?"],
+      ["這個藥飯前吃。", "这个药饭前吃。", "Obat ini diminum sebelum makan."],
+      ["這個藥飯後吃。", "这个药饭后吃。", "Obat ini diminum setelah makan."],
+      ["這個藥睡前吃。", "这个药睡前吃。", "Obat ini diminum sebelum tidur."],
+      ["不要自己增加或減少藥量。", "不要自己增加或减少药量。", "Jangan menambah atau mengurangi dosis obat sendiri."],
+      ["如果忘記吃藥，先問我。", "如果忘记吃药，先问我。", "Kalau lupa minum obat, tanya saya dulu."],
+      ["請看著他把藥吞下去。", "请看着他把药吞下去。", "Tolong pastikan obatnya benar-benar ditelan."],
+    ]],
+    [["身體狀況", "身体状况", "Kondisi badan"], [
+      ["哪裡不舒服？", "哪里不舒服？", "Bagian mana yang tidak enak?"],
+      ["請量血壓，把數字寫下來。", "请量血压，把数字写下来。", "Tolong ukur tekanan darah dan catat angkanya."],
+      ["請量體溫。", "请量体温。", "Tolong ukur suhu badannya."],
+      ["他有發燒嗎？", "他有发烧吗？", "Apakah dia demam?"],
+      ["他昨晚睡得好嗎？", "他昨晚睡得好吗？", "Apakah tidurnya nyenyak tadi malam?"],
+      ["他今天有大便嗎？", "他今天有大便吗？", "Apakah dia sudah buang air besar hari ini?"],
+      ["他頭暈，請扶他坐下。", "他头晕，请扶他坐下。", "Dia pusing, tolong bantu dia duduk."],
+      ["有任何不對勁，馬上告訴我。", "有任何不对劲，马上告诉我。", "Kalau ada yang tidak beres, segera beri tahu saya."],
+    ]],
+    [["吃飯", "吃饭", "Makan"], [
+      ["吃飯了嗎？", "吃饭了吗？", "Sudah makan belum?"],
+      ["他今天吃了多少？", "他今天吃了多少？", "Berapa banyak dia makan hari ini?"],
+      ["請煮軟一點。", "请煮软一点。", "Tolong masak lebih lunak."],
+      ["少放鹽，少放油。", "少放盐，少放油。", "Kurangi garam dan minyak."],
+      ["請慢慢餵，小心嗆到。", "请慢慢喂，小心呛到。", "Tolong suapi pelan-pelan, hati-hati tersedak."],
+      ["請讓他多喝水。", "请让他多喝水。", "Tolong beri dia minum air lebih banyak."],
+      ["這個他不能吃。", "这个他不能吃。", "Dia tidak boleh makan ini."],
+      ["你也一起吃吧。", "你也一起吃吧。", "Ayo, kamu juga ikut makan."],
+    ]],
+    [["洗澡和如廁", "洗澡和如厕", "Mandi dan toilet"], [
+      ["請幫他洗澡。", "请帮他洗澡。", "Tolong bantu dia mandi."],
+      ["先試水溫，不要太燙。", "先试水温，不要太烫。", "Cek suhu airnya dulu, jangan terlalu panas."],
+      ["地板很滑，請小心。", "地板很滑，请小心。", "Lantainya licin, hati-hati."],
+      ["請扶他去上廁所。", "请扶他去上厕所。", "Tolong bantu dia ke toilet."],
+      ["請換尿布。", "请换尿布。", "Tolong ganti popoknya."],
+      ["請幫他翻身。", "请帮他翻身。", "Tolong bantu dia berganti posisi tidur."],
+      ["請幫他換乾淨的衣服。", "请帮他换干净的衣服。", "Tolong gantikan bajunya dengan yang bersih."],
+    ]],
+    [["看醫生", "看医生", "Ke dokter"], [
+      ["明天要去看醫生。", "明天要去看医生。", "Besok harus pergi ke dokter."],
+      ["請帶健保卡和藥袋。", "请带健保卡和药袋。", "Tolong bawa kartu asuransi kesehatan dan kantong obat."],
+      ["請把輪椅準備好。", "请把轮椅准备好。", "Tolong siapkan kursi rodanya."],
+      ["我們幾點出發？", "我们几点出发？", "Jam berapa kita berangkat?"],
+      ["請告訴醫生他最近的狀況。", "请告诉医生他最近的状况。", "Tolong beri tahu dokter kondisinya belakangan ini."],
+    ]],
+    [["日常", "日常", "Sehari-hari"], [
+      ["辛苦了，謝謝你。", "辛苦了，谢谢你。", "Terima kasih atas kerja kerasmu."],
+      ["請說慢一點。", "请说慢一点。", "Tolong bicara lebih pelan."],
+      ["請再說一次。", "请再说一次。", "Tolong ulangi sekali lagi."],
+      ["你聽得懂嗎？", "你听得懂吗？", "Apakah kamu mengerti?"],
+      ["今天早點休息。", "今天早点休息。", "Istirahatlah lebih awal hari ini."],
+      ["你需要什麼，跟我說。", "你需要什么，跟我说。", "Kalau butuh sesuatu, bilang saja ke saya."],
+      ["出門請記得帶鑰匙和手機。", "出门请记得带钥匙和手机。", "Kalau keluar, jangan lupa bawa kunci dan HP."],
+      ["請關瓦斯和鎖門。", "请关瓦斯和锁门。", "Tolong matikan gas dan kunci pintunya."],
+    ]],
+  ],
+  id: [
+    [["緊急", "紧急", "Darurat"], [
+      ["救命！快過來！", "救命！快过来！", "Tolong! Cepat ke sini!"],
+      ["阿公跌倒了。", "阿公跌倒了。", "Kakek jatuh."],
+      ["阿嬤跌倒了。", "阿嬷跌倒了。", "Nenek jatuh."],
+      ["他叫不醒。", "他叫不醒。", "Dia tidak bisa dibangunkan."],
+      ["他呼吸困難。", "他呼吸困难。", "Dia sulit bernapas."],
+      ["他嗆到了。", "他呛到了。", "Dia tersedak."],
+      ["他流血了。", "他流血了。", "Dia berdarah."],
+      ["需要叫救護車嗎？", "需要叫救护车吗？", "Apakah perlu memanggil ambulans?"],
+    ]],
+    [["身體狀況", "身体状况", "Kondisi badan"], [
+      ["他發燒了。", "他发烧了。", "Dia demam."],
+      ["他頭暈。", "他头晕。", "Dia pusing."],
+      ["他說胸口痛。", "他说胸口痛。", "Dia bilang dadanya sakit."],
+      ["他肚子痛。", "他肚子痛。", "Dia sakit perut."],
+      ["他吐了。", "他吐了。", "Dia muntah."],
+      ["他拉肚子。", "他拉肚子。", "Dia diare."],
+      ["他今天還沒有大便。", "他今天还没有大便。", "Dia belum buang air besar hari ini."],
+      ["他的血壓很高。", "他的血压很高。", "Tekanan darahnya tinggi."],
+      ["他昨晚睡不著。", "他昨晚睡不着。", "Tadi malam dia tidak bisa tidur."],
+    ]],
+    [["吃藥和吃飯", "吃药和吃饭", "Obat dan makan"], [
+      ["他已經吃藥了。", "他已经吃药了。", "Dia sudah minum obat."],
+      ["他還沒吃藥。", "他还没吃药。", "Dia belum minum obat."],
+      ["他不肯吃藥。", "他不肯吃药。", "Dia tidak mau minum obat."],
+      ["藥快吃完了。", "药快吃完了。", "Obatnya hampir habis."],
+      ["這個藥什麼時候吃？", "这个药什么时候吃？", "Obat ini diminum kapan?"],
+      ["他已經吃飯了。", "他已经吃饭了。", "Dia sudah makan."],
+      ["他不肯吃飯。", "他不肯吃饭。", "Dia tidak mau makan."],
+      ["他可以吃這個嗎？", "他可以吃这个吗？", "Apakah dia boleh makan ini?"],
+      ["我不吃豬肉。", "我不吃猪肉。", "Saya tidak makan daging babi."],
+    ]],
+    [["日常", "日常", "Sehari-hari"], [
+      ["我聽不懂。", "我听不懂。", "Saya tidak mengerti."],
+      ["請說慢一點。", "请说慢一点。", "Tolong bicara lebih pelan."],
+      ["請再說一次。", "请再说一次。", "Tolong ulangi sekali lagi."],
+      ["這個東西要放哪裡？", "这个东西要放哪里？", "Barang ini ditaruh di mana?"],
+      ["尿布用完了。", "尿布用完了。", "Popoknya sudah habis."],
+      ["需要買什麼？", "需要买什么？", "Perlu beli apa?"],
+      ["我要出去一下。", "我要出去一下。", "Saya mau keluar sebentar."],
+      ["我身體不舒服。", "我身体不舒服。", "Saya tidak enak badan."],
+      ["我需要休息一下。", "我需要休息一下。", "Saya perlu istirahat sebentar."],
+      ["我可以打電話給家人嗎？", "我可以打电话给家人吗？", "Bolehkah saya menelepon keluarga saya?"],
+      ["謝謝。", "谢谢。", "Terima kasih."],
+    ]],
+  ],
+};
+let speaker = 'zh', group = 0;
+function phrases() {
+  const zh = set.script === 'zh-TW' ? 0 : 1, mine = speaker === 'zh' ? zh : 2, theirs = speaker === 'zh' ? 2 : zh;
+  $('say-zh').setAttribute('aria-pressed', speaker === 'zh'); $('say-id').setAttribute('aria-pressed', speaker === 'id');
+  const chip = (g, i) => { const b = el('button', { type: 'button', textContent: g[0][mine], onclick: () => { group = i; phrases(); } }); b.setAttribute('aria-pressed', i === group); return b; };
+  $('groups').replaceChildren(...PHRASES[speaker].map(chip));
+  $('list').replaceChildren(...PHRASES[speaker][group][1].map(p => {
+    const b = el('button', { type: 'button' }, el('b', { textContent: p[mine], lang: code(speaker) }), el('span', { textContent: p[theirs], lang: code(other(speaker)) }));
+    b.onclick = () => {
+      const x = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), from: speaker, src: p[mine], out: p[theirs], err: '' };
+      turns.push(x); $('phrases').close(); prime(); note('zh'); note('id'); draw(); saveTurns();
+      if (set.auto) speak(other(speaker), x.out);
+    };
+    return b;
+  }));
+  $('list').scrollTop = 0;
+}
+$('common').onclick = () => { if (rec) rec.drop(); phrases(); $('phrases').showModal(); };
+$('say-zh').onclick = () => { speaker = 'zh'; group = 0; phrases(); };
+$('say-id').onclick = () => { speaker = 'id'; group = 0; phrases(); };
+$('shut').onclick = () => $('phrases').close();
 
 /* ---------- settings ---------- */
 const flip = () => { document.body.classList.toggle('flip', set.flip); $('flip').setAttribute('aria-pressed', set.flip); };
