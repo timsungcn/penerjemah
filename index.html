@@ -60,6 +60,13 @@ dialog input{width:24px;height:24px;accent-color:var(--red)}
 select{height:44px;border:1.5px solid currentColor;border-radius:8px;background:var(--paper);padding:0 8px;font-size:19px}
 dialog footer{display:flex;justify-content:space-between;margin-top:12px}
 dialog footer button{border:1.5px solid currentColor}
+#install{text-align:center}
+#it{white-space:pre-line;line-height:1.25}
+#install p{margin:0 0 4px;text-align:start}
+#install ol{margin:0 0 12px;padding-inline-start:28px;text-align:start}
+#install li{margin:4px 0}
+#install button{width:100%;line-height:1.3;padding:8px}
+.big-btn{display:block;background:var(--red);color:#fff;font-weight:700;font-size:24px;line-height:1.3;border-radius:12px;padding:14px!important;margin:12px 0;text-decoration:none}
 #close{background:var(--red);border-color:var(--red);color:#fff}
 </style>
 </head>
@@ -67,6 +74,7 @@ dialog footer button{border:1.5px solid currentColor}
 <section class="side" id="id" lang="id" aria-label="Bahasa Indonesia"></section>
 <nav>
   <h1>中印尼翻譯</h1>
+  <button id="get" hidden>安裝</button>
   <button id="flip" aria-pressed="false">面對面</button>
   <button id="gear">設定</button>
   <claude-share></claude-share>
@@ -81,6 +89,14 @@ dialog footer button{border:1.5px solid currentColor}
   <label>中文字體 <select id="script"><option value="zh-TW">繁體（台灣）</option><option value="zh-CN">簡體</option></select></label>
   <p id="privacy" hidden>翻譯的文字會傳給 Google 或 MyMemory，語音由瀏覽器廠商辨識。請不要輸入密碼或證件號碼。對話紀錄只存在這台裝置。</p>
   <footer><button id="clear">清除對話</button><button id="close">完成</button></footer>
+</dialog>
+
+<dialog id="install" aria-labelledby="it">
+  <h2 id="it"></h2>
+  <div id="how"></div>
+  <a id="chrome" class="big-btn" hidden>用 Chrome 開啟<br>Buka di Chrome</a>
+  <button id="add" class="big-btn" hidden>安裝到手機<br>Pasang di HP</button>
+  <button id="later">先不安裝，直接使用<br>Nanti saja, langsung pakai</button>
 </dialog>
 
 <script>
@@ -400,6 +416,60 @@ $('clear').onclick = e => {
 // A translation cut off by a reload can be retried.
 turns.forEach(x => { if (!x.out && !x.err) x.err = 'fail'; });
 flip(); draw();
+
+/* ---------- installing as an app (family link only) ---------- */
+if (!window.claude?.use && isSecureContext && location.protocol !== 'file:') {
+  const ua = navigator.userAgent;
+  const apple = /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const android = /Android/.test(ua);
+  const inApp = /\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|WhatsApp|; wv\)/.test(ua);
+  const asApp = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const link = (rel, href) => document.head.append(el('link', { rel, href }));
+  // iPhone home-screen apps can lose the microphone, so there the icon opens Safari instead.
+  if (!apple) link('manifest', 'manifest.webmanifest');
+  link('icon', 'icon-192.png'); link('apple-touch-icon', 'icon-180.png');
+  navigator.serviceWorker?.register('sw.js').catch(() => {});
+
+  let offer = null;
+  const steps = list => el('ol', {}, ...list.map(x => el('li', { textContent: x })));
+  const show = () => {
+    $('it').textContent = inApp ? '請換瀏覽器開啟\nBuka di browser' : '安裝到手機\nPasang di HP';
+    $('chrome').hidden = !(inApp && android);
+    $('add').hidden = inApp || !offer;
+    const how = inApp ? (android ? [] : [
+      steps(['按畫面上的 ⋯ 或分享按鈕', '選「用 Safari 開啟」']),
+      steps(['Tekan ⋯ atau tombol bagikan', 'Pilih "Buka di Safari"'])])
+    : offer ? [el('p', { textContent: '按一下就裝好，以後點圖示就能用。Tekan sekali, lalu buka dari ikonnya.' })]
+    : apple ? [
+      steps(['按 Safari 的分享按鈕（方框加向上箭頭）', '選「加入主畫面」', '如果看到「以網頁 App 開啟」，請關掉', '按「加入」']),
+      steps(['Tekan tombol bagikan di Safari', 'Pilih "Tambah ke Layar Utama"', 'Jika ada "Buka sebagai App Web", matikan', 'Tekan "Tambah"'])]
+    : [
+      steps(['按右上角的 ⋮', '選「加到主畫面」或「安裝應用程式」', '按「安裝」']),
+      steps(['Tekan ⋮ di kanan atas', 'Pilih "Tambahkan ke layar utama" atau "Instal aplikasi"', 'Tekan "Instal"'])];
+    $('how').replaceChildren(...how);
+  };
+  const open = () => { show(); if (!$('install').open) $('install').showModal(); };
+  const u = new URL(location.href);
+  $('chrome').href = 'intent://' + u.host + u.pathname + '#Intent;scheme=https;package=com.android.chrome;end';
+  $('get').onclick = open;
+  $('later').onclick = () => $('install').close();
+  $('install').addEventListener('close', () => save('penerjemah.asked', true));
+  $('add').onclick = async () => {
+    const o = offer; if (!o) return;
+    offer = null; o.prompt();
+    const { outcome } = await o.userChoice;
+    if (outcome === 'accepted') { $('get').hidden = true; $('install').close(); } else show();
+  };
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; if ($('install').open) show(); });
+  addEventListener('appinstalled', () => { $('get').hidden = true; $('install').close(); });
+
+  if (/\bLine\//.test(ua) && !u.searchParams.has('openExternalBrowser')) {
+    u.searchParams.set('openExternalBrowser', '1'); location.replace(u);
+  } else if (!asApp && (android || apple)) {
+    $('get').hidden = false;
+    if (inApp || !load('penerjemah.asked', false)) open();
+  }
+}
 }
 </script>
 </body>

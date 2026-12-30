@@ -1,0 +1,17 @@
+{
+  "id": "/penerjemah/",
+  "name": "中印尼翻譯",
+  "short_name": "中印尼翻譯",
+  "description": "中文和印尼文對話翻譯，有文字也有聲音。Penerjemah Mandarin dan Indonesia.",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#c01f2c",
+  "theme_color": "#8f1220",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
